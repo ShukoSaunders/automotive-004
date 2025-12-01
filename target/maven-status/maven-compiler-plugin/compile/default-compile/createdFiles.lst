@@ -1,0 +1,8 @@
+com\example\automotive\dto\MakeCount.class
+com\example\automotive\dto\YearAverage.class
+com\example\automotive\model\Vehicle.class
+com\example\automotive\controller\AutomotiveController.class
+com\example\automotive\repository\VehicleRepository.class
+com\example\automotive\service\StatsService.class
+com\example\automotive\AutomotiveApplication.class
+com\example\automotive\dto\YearCount.class

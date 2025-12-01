@@ -1,0 +1,267 @@
+# ==============================================
+# Automotive Stats Setup Script (Windows)
+# CSV: multidimensional_car_dataset.csv
+# Headers: Year Model,Color,Shape,Make,Model,Transmission Type,Fuel Type
+# ==============================================
+$ErrorActionPreference = "Stop"
+
+Write-Host "🚗 Downloading Spring Boot project..."
+Invoke-WebRequest `
+  -Uri "https://start.spring.io/starter.zip?dependencies=web,data-jpa,h2&name=automotive-stats&groupId=com.example&artifactId=automotive-stats&javaVersion=17" `
+  -OutFile "automotive-stats.zip"
+
+Write-Host "📁 Extracting project..."
+Expand-Archive -Path "automotive-stats.zip" -DestinationPath "." -Force
+Set-Location "automotive-stats"
+
+Write-Host "📚 Creating folder structure..."
+New-Item -ItemType Directory "src\main\java\com\example\automotive\controller" -Force
+New-Item -ItemType Directory "src\main\java\com\example\automotive\service" -Force
+New-Item -ItemType Directory "src\main\java\com\example\automotive\repository" -Force
+New-Item -ItemType Directory "src\main\java\com\example\automotive\model" -Force
+New-Item -ItemType Directory "src\main\java\com\example\automotive\dto" -Force
+
+# --------------------------
+# Application Class
+# --------------------------
+@"
+package com.example.automotive;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.cache.annotation.EnableCaching;
+
+@SpringBootApplication
+@EnableCaching
+public class AutomotiveApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(AutomotiveApplication.class, args);
+    }
+}
+"@ | Set-Content "src/main/java/com/example/automotive/AutomotiveApplication.java"
+
+# --------------------------
+# Vehicle Model
+# --------------------------
+@"
+package com.example.automotive.model;
+
+import jakarta.persistence.*;
+
+@Entity
+@Table(name = "vehicles", indexes = {
+        @Index(name = "idx_make", columnList = "make"),
+        @Index(name = "idx_year_model", columnList = "yearModel")
+})
+public class Vehicle {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    private Long id;
+
+    private Integer yearModel;
+    private String color;
+    private String shape;
+    private String make;
+    private String modelName;
+    private String transmissionType;
+    private String fuelType;
+    private Long count;
+
+    public Vehicle() {}
+
+    public Vehicle(Integer yearModel, String color, String shape, String make,
+                   String modelName, String transmissionType, String fuelType, Long count) {
+        this.yearModel = yearModel;
+        this.color = color;
+        this.shape = shape;
+        this.make = make;
+        this.modelName = modelName;
+        this.transmissionType = transmissionType;
+        this.fuelType = fuelType;
+        this.count = count;
+    }
+
+    public Long getId() { return id; }
+    public Integer getYearModel() { return yearModel; }
+    public String getColor() { return color; }
+    public String getShape() { return shape; }
+    public String getMake() { return make; }
+    public String getModelName() { return modelName; }
+    public String getTransmissionType() { return transmissionType; }
+    public String getFuelType() { return fuelType; }
+    public Long getCount() { return count; }
+
+    public void setYearModel(Integer y) { this.yearModel = y }
+    public void setColor(String c) { this.color = c }
+    public void setShape(String s) { this.shape = s }
+    public void setMake(String m) { this.make = m }
+    public void setModelName(String m) { this.modelName = m }
+    public void setTransmissionType(String t) { this.transmissionType = t }
+    public void setFuelType(String f) { this.fuelType = f }
+    public void setCount(Long c) { this.count = c }
+}
+"@ | Set-Content "src/main/java/com/example/automotive/model/Vehicle.java"
+
+# --------------------------
+# DTOs
+# --------------------------
+@"
+package com.example.automotive.dto;
+public record MakeCount(String make, Long totalCount) {}
+"@ | Set-Content "src/main/java/com/example/automotive/dto/MakeCount.java"
+
+@"
+package com.example.automotive.dto;
+public record YearCount(Integer yearModel, Long totalCount) {}
+"@ | Set-Content "src/main/java/com/example/automotive/dto/YearCount.java"
+
+@"
+package com.example.automotive.dto;
+public record YearAverage(Integer year, Double averageProductionPerMake) {}
+"@ | Set-Content "src/main/java/com/example/automotive/dto/YearAverage.java"
+
+# --------------------------
+# Repository
+# --------------------------
+@"
+package com.example.automotive.repository;
+
+import com.example.automotive.dto.MakeCount;
+import com.example.automotive.dto.YearCount;
+import com.example.automotive.model.Vehicle;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import java.util.List;
+
+public interface VehicleRepository extends JpaRepository<Vehicle, Long> {
+    @Query(""SELECT new com.example.automotive.dto.MakeCount(v.make, SUM(v.count)) FROM Vehicle v GROUP BY v.make ORDER BY SUM(v.count) DESC"")
+    List<MakeCount> sumCountGroupByMake();
+
+    @Query(""SELECT new com.example.automotive.dto.YearCount(v.yearModel, SUM(v.count)) FROM Vehicle v GROUP BY v.yearModel ORDER BY v.yearModel"")
+    List<YearCount> sumCountGroupByYearModel();
+}
+"@ | Set-Content "src/main/java/com/example/automotive/repository/VehicleRepository.java"
+
+# --------------------------
+# Service
+# --------------------------
+@"
+package com.example.automotive.service;
+
+import com.example.automotive.dto.MakeCount;
+import com.example.automotive.dto.YearAverage;
+import com.example.automotive.dto.YearCount;
+import com.example.automotive.model.Vehicle;
+import com.example.automotive.repository.VehicleRepository;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Service
+@Transactional(readOnly = true)
+public class StatsService {
+
+    private final VehicleRepository repo;
+    public StatsService(VehicleRepository repo) { this.repo = repo; }
+
+    @Cacheable("countTrendPerCarMake")
+    public List<MakeCount> getCountTrendPerCarMake() { return repo.sumCountGroupByMake(); }
+
+    @Cacheable("countTrendPerYearModel")
+    public List<YearCount> getCountTrendPerYearModel() { return repo.sumCountGroupByYearModel(); }
+
+    @Cacheable("averageYearlyProductionRate")
+    public List<YearAverage> getAverageYearlyProductionRate() {
+        List<Vehicle> all = repo.findAll();
+        Map<Integer, Map<String, Long>> grouped = new HashMap<>();
+        for (Vehicle v : all) {
+            grouped.computeIfAbsent(v.getYearModel(), k -> new HashMap<>())
+                   .merge(v.getMake(), v.getCount(), Long::sum);
+        }
+        List<YearAverage> averages = new ArrayList<>();
+        for (var entry : grouped.entrySet()) {
+            int year = entry.getKey();
+            var perMake = entry.getValue();
+            long total = perMake.values().stream().mapToLong(Long::longValue).sum();
+            double avg = total / (double) perMake.size();
+            averages.add(new YearAverage(year, avg));
+        }
+        averages.sort(Comparator.comparing(YearAverage::year));
+        return averages;
+    }
+}
+"@ | Set-Content "src/main/java/com/example/automotive/service/StatsService.java"
+
+# --------------------------
+# Controller
+# --------------------------
+@"
+package com.example.automotive.controller;
+
+import com.example.automotive.dto.MakeCount;
+import com.example.automotive.dto.YearAverage;
+import com.example.automotive.dto.YearCount;
+import com.example.automotive.service.StatsService;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+
+@RestController
+@RequestMapping("automotive")
+public class AutomotiveController {
+
+    private final StatsService stats;
+    public AutomotiveController(StatsService stats) { this.stats = stats; }
+
+    @GetMapping("/getCountTrendPerCarMake")
+    public ResponseEntity<List<MakeCount>> getCountTrendPerCarMake() {
+        return ResponseEntity.ok(stats.getCountTrendPerCarMake());
+    }
+
+    @GetMapping("/getCountTrendPerYearModel")
+    public ResponseEntity<List<YearCount>> getCountTrendPerYearModel() {
+        return ResponseEntity.ok(stats.getCountTrendPerYearModel());
+    }
+
+    @GetMapping("/getAverageYearlyProductionRate")
+    public ResponseEntity<List<YearAverage>> getAverageYearlyProductionRate() {
+        return ResponseEntity.ok(stats.getAverageYearlyProductionRate());
+    }
+}
+"@ | Set-Content "src/main/java/com/example/automotive/controller/AutomotiveController.java"
+
+# --------------------------
+# application.properties
+# --------------------------
+@"
+server.port=8080
+spring.datasource.url=jdbc:h2:mem:automotive;DB_CLOSE_DELAY=-1
+spring.datasource.driverClassName=org.h2.Driver
+spring.datasource.username=sa
+spring.datasource.password=
+spring.jpa.hibernate.ddl-auto=update
+spring.h2.console.enabled=true
+spring.h2.console.path=/h2-console
+"@ | Set-Content "src/main/resources/application.properties"
+
+# --------------------------
+# CSV -> data.sql
+# --------------------------
+if (Test-Path "../multidimensional_car_dataset.csv") {
+    Write-Host "📄 Converting CSV to data.sql (count=1 per row)"
+    $csv = Import-Csv "../multidimensional_car_dataset.csv"
+    $sqlLines = @()
+    foreach ($row in $csv) {
+        $line = "INSERT INTO VEHICLES (yearModel,color,shape,make,modelName,transmissionType,fuelType,count) VALUES ($($row.'Year Model'),'$($row.Color)','$($row.Shape)','$($row.Make)','$($row.Model)','$($row.'Transmission Type')','$($row.'Fuel Type')',1);"
+        $sqlLines += $line
+    }
+    $sqlLines | Set-Content "src/main/resources/data.sql"
+} else { Write-Host "⚠️ multidimensional_car_dataset.csv not found"; "" | Set-Content "src/main/resources/data.sql" }
+
+Write-Host "🚀 Running Spring Boot application..."
+mvn spring-boot:run
